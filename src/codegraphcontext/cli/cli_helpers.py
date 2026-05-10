@@ -385,12 +385,19 @@ def cypher_helper(query: str, context: Optional[str] = None):
         return
 
     forbidden_keywords = [
-        'CREATE', 'MERGE', 'DELETE', 'DETACH DELETE', 'SET', 'REMOVE',
-        'DROP', 'CALL apoc', 'LOAD CSV', 'FOREACH',
+        'CREATE', 'MERGE', 'DELETE', 'SET', 'REMOVE', 'DROP', 'FOREACH', 'LOAD',
     ]
-    subquery_pattern = r'CALL\s*\{'
-    pattern = r'\b(' + '|'.join(re.escape(kw) for kw in forbidden_keywords) + r')\b'
-    if re.search(pattern, query, re.IGNORECASE) or re.search(subquery_pattern, query, re.IGNORECASE):
+    # Multi-word patterns with flexible whitespace
+    multiword_patterns = [
+        r'DETACH\s+DELETE',
+        r'CALL\s+apoc',
+        r'LOAD\s+CSV',
+        r'CALL\s*\{',
+    ]
+    single_pattern = r'\b(' + '|'.join(re.escape(kw) for kw in forbidden_keywords) + r')\b'
+    multi_pattern = '|'.join(multiword_patterns)
+    combined_pattern = f'(?:{single_pattern})|(?:{multi_pattern})'
+    if re.search(combined_pattern, query, re.IGNORECASE):
         console.print("[bold red]Error: This command only supports read-only queries.[/bold red]")
         return
 
@@ -421,12 +428,19 @@ def cypher_helper_visual(query: str, context: Optional[str] = None):
         return
 
     forbidden_keywords = [
-        'CREATE', 'MERGE', 'DELETE', 'DETACH DELETE', 'SET', 'REMOVE',
-        'DROP', 'CALL apoc', 'LOAD CSV', 'FOREACH',
+        'CREATE', 'MERGE', 'DELETE', 'SET', 'REMOVE', 'DROP', 'FOREACH', 'LOAD',
     ]
-    subquery_pattern = r'CALL\s*\{'
-    pattern = r'\b(' + '|'.join(re.escape(kw) for kw in forbidden_keywords) + r')\b'
-    if re.search(pattern, query, re.IGNORECASE) or re.search(subquery_pattern, query, re.IGNORECASE):
+    # Multi-word patterns with flexible whitespace
+    multiword_patterns = [
+        r'DETACH\s+DELETE',
+        r'CALL\s+apoc',
+        r'LOAD\s+CSV',
+        r'CALL\s*\{',
+    ]
+    single_pattern = r'\b(' + '|'.join(re.escape(kw) for kw in forbidden_keywords) + r')\b'
+    multi_pattern = '|'.join(multiword_patterns)
+    combined_pattern = f'(?:{single_pattern})|(?:{multi_pattern})'
+    if re.search(combined_pattern, query, re.IGNORECASE):
         console.print("[bold red]Error: This command only supports read-only queries.[/bold red]")
         return
 
@@ -440,11 +454,11 @@ def cypher_helper_visual(query: str, context: Optional[str] = None):
         with db_manager.get_driver().session() as session:
             result = session.run(query)
             records = [record.data() for record in result]
-            
+
             if not records:
                 console.print("[yellow]No results to visualize.[/yellow]")
                 return  # finally block will close driver
-            
+
             visualize_cypher_results(records, query)
     except Exception as e:
         console.print(f"[bold red]An error occurred while executing query:[/bold red] {e}")

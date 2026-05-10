@@ -26,7 +26,7 @@ jobs:
         run: mkdocs build --clean
 
       - name: Deploy to codegraphcontext.github.io
-        uses: peaceiris/actions-gh-pages@v4
+        uses: peaceiris/actions-gh-pages@4f9cc6602d3f66b9c108549d231e62369c4b44f4  # v4.0.0
         with:
           deploy_key: ${{ secrets.ACTIONS_DEPLOY_KEY }}
           external_repository: CodeGraphContext/codegraphcontext.github.io

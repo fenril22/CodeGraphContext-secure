@@ -43,9 +43,6 @@ COPY --from=builder /app/src /app/src
 # Create directory for code to be indexed
 RUN mkdir -p /workspace
 
-# Create directory for database and config
-RUN mkdir -p /root/.codegraphcontext
-
 # Set environment variables
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -63,7 +60,8 @@ ENV CGC_HOME=/home/cgc/.codegraphcontext
 # Run as non-root user for security
 RUN useradd -m -u 1001 -s /bin/bash cgc \
     && mkdir -p /home/cgc/.codegraphcontext \
-    && chown -R cgc:cgc /home/cgc/.codegraphcontext
+    && chown -R cgc:cgc /home/cgc/.codegraphcontext \
+    && chown -R cgc:cgc /workspace
 
 USER cgc
 

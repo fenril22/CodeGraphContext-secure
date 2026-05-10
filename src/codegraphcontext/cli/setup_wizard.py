@@ -41,7 +41,11 @@ def _save_neo4j_credentials(creds):
     
     # Save config (preserves all other settings)
     save_config(config, preserve_db_credentials=False)
-    
+
+    env_file = Path.home() / ".codegraphcontext" / ".env"
+    if env_file.exists():
+        env_file.chmod(0o600)
+
     console.print("\n[bold green]✅ Neo4j setup complete![/bold green]")
     console.print(f"[cyan]📝 Credentials saved to ~/.codegraphcontext/.env[/cyan]")
     console.print(f"[cyan]🔧 Default database set to 'neo4j'[/cyan]")
@@ -242,7 +246,8 @@ def _configure_goose(mcp_config):
             
             with open(target_path, "w") as f:
                 yaml.dump(config, f, default_flow_style=False)
-                
+            target_path.chmod(0o600)
+
             console.print(f"[green]Successfully updated Goose configuration.[/green]")
         else:
             console.print("[red]Error: Invalid MCP configuration structure.[/red]")
@@ -405,6 +410,7 @@ def _configure_ide(mcp_config):
         try:
             with open(target_path, "w") as f:
                 json.dump(settings, f, indent=2)
+            target_path.chmod(0o600)
             console.print(f"[green]Successfully updated {ide_choice} configuration.[/green]")
         except Exception as e:
             console.print(f"[red]Failed to write to configuration file: {e}[/red]")

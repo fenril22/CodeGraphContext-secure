@@ -77,7 +77,7 @@ def _get_npm_package_path(package_name: str) -> Optional[str]:
         result = subprocess.run(["npm", "root", "-g"], capture_output=True, text=True)
         if result.returncode == 0:
             global_root = result.stdout.strip()
-            package_path = Path(global_root) / package_name
+            package_path = _safe_join(Path(global_root), package_name)
             if package_path.exists():
                 return str(package_path.resolve())
         return None
@@ -103,7 +103,7 @@ def _get_typescript_package_path(package_name: str) -> Optional[str]:
         result = subprocess.run(["npm", "root", "-g"], capture_output=True, text=True, timeout=5)
         if result.returncode == 0:
             global_root = result.stdout.strip()
-            package_path = Path(global_root) / package_name
+            package_path = _safe_join(Path(global_root), package_name)
             if package_path.exists():
                 return str(package_path.resolve())
         
@@ -133,6 +133,8 @@ def _get_java_package_path(package_name: str) -> Optional[str]:
             group_id, artifact_id = package_name.split(':', 1)
             # Convert group_id dots to path separators (e.g., com.google.gson -> com/google/gson)
             group_path = group_id.replace('.', '/')
+            if ".." in group_path:
+                raise ValueError(f"group_id contains path traversal: {group_id!r}")
         else:
             # If only artifact_id provided, search for it
             artifact_id = package_name
@@ -145,7 +147,7 @@ def _get_java_package_path(package_name: str) -> Optional[str]:
         if maven_repo.exists():
             if group_path:
                 # Search for specific group/artifact
-                package_path = maven_repo / group_path / artifact_id
+                package_path = _safe_join(maven_repo / group_path, artifact_id)
                 if package_path.exists():
                     # Find the latest version directory
                     version_dirs = [d for d in package_path.iterdir() if d.is_dir()]
@@ -163,7 +165,7 @@ def _get_java_package_path(package_name: str) -> Optional[str]:
             if group_path:
                 group_id_full = group_id if ':' in package_name else None
                 if group_id_full:
-                    package_path = gradle_cache / group_id_full / artifact_id
+                    package_path = _safe_join(gradle_cache / group_id_full, artifact_id)
                     if package_path.exists():
                         # Find the latest version directory
                         version_dirs = [d for d in package_path.iterdir() if d.is_dir()]
@@ -219,7 +221,7 @@ def _get_c_package_path(package_name: str) -> Optional[str]:
             )
             if result.returncode == 0 and result.stdout.strip():
                 include_dir = Path(result.stdout.strip())
-                package_path = include_dir / package_name
+                package_path = _safe_join(include_dir, package_name)
                 if package_path.exists():
                     return str(package_path.resolve())
                 if include_dir.exists():
@@ -242,12 +244,12 @@ def _get_c_package_path(package_name: str) -> Optional[str]:
                 continue
             
             # Check if package exists as a directory
-            package_dir = base_path / package_name
+            package_dir = _safe_join(base_path, package_name)
             if package_dir.exists() and package_dir.is_dir():
                 return str(package_dir.resolve())
-            
+
             # Check for header files with package name
-            header_file = base_path / f"{package_name}.h"
+            header_file = _safe_join(base_path, f"{package_name}.h")
             if header_file.exists():
                 return str(header_file.resolve())
         
@@ -269,7 +271,7 @@ def _get_ruby_package_path(package_name: str) -> Optional[str]:
     try:
         debug_log(f"Getting local path for Ruby gem: {package_name}")
         result = subprocess.run(
-            ["gem", "which", package_name],
+            ["gem", "which", "--", package_name],
             capture_output=True,
             text=True,
             timeout=5
@@ -393,24 +395,24 @@ def _get_php_package_path(package_name: str) -> Optional[str]:
     try:
         debug_log(f"Getting local path for PHP package: {package_name}")
         
-        local_vendor = Path("./vendor") / package_name
+        local_vendor = _safe_join(Path("./vendor"), package_name)
         if local_vendor.exists() and local_vendor.is_dir():
             return str(local_vendor.resolve())
-        
+
         current_dir = Path.cwd()
         for parent in [current_dir] + list(current_dir.parents):
-            vendor_path = parent / "vendor" / package_name
+            vendor_path = _safe_join(parent / "vendor", package_name)
             if vendor_path.exists() and vendor_path.is_dir():
                 return str(vendor_path.resolve())
-            
+
             if (parent / "composer.json").exists():
                 break
-        
-        composer_home = Path.home() / ".composer" / "vendor" / package_name
+
+        composer_home = _safe_join(Path.home() / ".composer" / "vendor", package_name)
         if composer_home.exists() and composer_home.is_dir():
             return str(composer_home.resolve())
-        
-        composer_global = Path.home() / ".config" / "composer" / "vendor" / package_name
+
+        composer_global = _safe_join(Path.home() / ".config" / "composer" / "vendor", package_name)
         if composer_global.exists() and composer_global.is_dir():
             return str(composer_global.resolve())
         
@@ -436,10 +438,10 @@ def _get_dart_package_path(package_name: str) -> Optional[str]:
         if not pub_cache:
             pub_cache = str(Path.home() / ".pub-cache")
         
-        hosted_path = Path(pub_cache) / "hosted" / "pub.dev" / package_name
+        hosted_path = _safe_join(Path(pub_cache) / "hosted" / "pub.dev", package_name)
         if hosted_path.exists():
             # Find the latest version if multiple exist
-            versions = [d for d in hosted_path.parent.glob(f"{package_name}-*") if d.is_dir()]
+            versions = [d for d in hosted_path.parent.glob(f"{_glob_mod.escape(package_name)}-*") if d.is_dir()]
             if versions:
                 return str(sorted(versions)[-1].resolve())
             return str(hosted_path.resolve())
@@ -492,21 +494,30 @@ def _get_cpp_package_path(package_name: str) -> Optional[str]:
             check=False
         )
         path = result.stdout.strip()
-        if path and os.path.exists(path):
-            return path
+        if path and os.path.isdir(path):
+            resolved_path = os.path.realpath(path)
+            if not any(
+                resolved_path == p or resolved_path.startswith(p + os.sep)
+                for p in ('/etc', '/bin', '/sbin', '/proc', '/sys', '/dev', '/boot')
+            ):
+                return resolved_path
     except FileNotFoundError:
         pass
 
     # Common system include/lib folders
-    common_paths = [
-        f"/usr/include/{package_name}",
-        f"/usr/local/include/{package_name}",
-        f"/usr/lib/{package_name}",
-        f"/usr/local/lib/{package_name}",
+    common_paths_raw = [
+        (Path("/usr/include"), package_name),
+        (Path("/usr/local/include"), package_name),
+        (Path("/usr/lib"), package_name),
+        (Path("/usr/local/lib"), package_name),
     ]
-    for path in common_paths:
-        if os.path.exists(path):
-            return path
+    for base, name in common_paths_raw:
+        try:
+            candidate = _safe_join(base, name)
+            if os.path.exists(str(candidate)):
+                return str(candidate)
+        except ValueError:
+            pass
 
     return None
 

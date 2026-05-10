@@ -56,6 +56,17 @@ def _validate_project_path(project_path: Path) -> Path:
     return resolved
 
 
+def _safe_relative_path(base: Path, relative: str) -> Path:
+    """Join base with a relative path from SCIP index, rejecting traversal."""
+    if ".." in relative or relative.startswith("/"):
+        raise ValueError(f"Unsafe relative_path in SCIP index: {relative!r}")
+    candidate = (base / relative).resolve()
+    base_resolved = base.resolve()
+    if not str(candidate).startswith(str(base_resolved)):
+        raise ValueError(f"SCIP relative_path escapes project root: {relative!r}")
+    return candidate
+
+
 # ---------------------------------------------------------------------------
 # SCIP indexer orchestration
 # ---------------------------------------------------------------------------
@@ -299,6 +310,7 @@ class ScipIndexParser:
     """
 
     def parse(self, index_scip_path: Path, project_path: Path) -> Dict[str, Any]:
+        project_path = _validate_project_path(project_path)
         try:
             from . import scip_pb2  # type: ignore
         except Exception as e:
@@ -372,7 +384,11 @@ class ScipIndexParser:
         files_data: Dict[str, Dict] = {}
         doc_source_lines: Dict[str, List[str]] = {}
         for doc in index.documents:
-            src_path = project_path / doc.relative_path
+            try:
+                src_path = _safe_relative_path(project_path, doc.relative_path)
+            except ValueError:
+                doc_source_lines[doc.relative_path] = []
+                continue
             try:
                 doc_source_lines[doc.relative_path] = src_path.read_text(encoding="utf-8", errors="replace").splitlines()
             except Exception:
@@ -409,7 +425,10 @@ class ScipIndexParser:
 
         for doc in index.documents:
             rel_path = doc.relative_path
-            abs_path = str((project_path / rel_path).resolve())
+            try:
+                abs_path = str(_safe_relative_path(project_path, rel_path))
+            except ValueError:
+                continue
             source_lines = doc_source_lines.get(rel_path, [])
 
             file_data: Dict[str, Any] = {
@@ -510,8 +529,12 @@ class ScipIndexParser:
                     if char_after != "(": continue
 
                     caller_sym = self._find_enclosing_definition(line, definition_symbols_in_doc)
+                    try:
+                        callee_file_path = str(_safe_relative_path(project_path, callee_info["file"]))
+                    except ValueError:
+                        continue
                     edge = {
-                        "callee_symbol": sym, "callee_file": str((project_path / callee_info["file"]).resolve()),
+                        "callee_symbol": sym, "callee_file": callee_file_path,
                         "callee_line": callee_info["line"], "callee_name": self._name_from_symbol(sym),
                         "callee_kind": callee_info.get("kind", 0), "ref_line": line, "caller_file": abs_path,
                     }
