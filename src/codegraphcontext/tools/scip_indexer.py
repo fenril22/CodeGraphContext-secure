@@ -41,6 +41,21 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..utils.debug_log import error_logger, info_logger, warning_logger
 
+
+def _validate_project_path(project_path: Path) -> Path:
+    """Validate project_path is a safe directory to work with."""
+    resolved = project_path.resolve()
+    if not resolved.exists():
+        raise ValueError(f"Project path does not exist: {project_path}")
+    if not resolved.is_dir():
+        raise ValueError(f"Project path is not a directory: {project_path}")
+    _FORBIDDEN_PREFIXES = ('/etc', '/usr', '/bin', '/sbin', '/lib', '/proc', '/sys', '/dev', '/boot')
+    for prefix in _FORBIDDEN_PREFIXES:
+        if str(resolved) == prefix or str(resolved).startswith(prefix + '/'):
+            raise ValueError(f"Project path points to a system directory: {resolved}")
+    return resolved
+
+
 # ---------------------------------------------------------------------------
 # SCIP indexer orchestration
 # ---------------------------------------------------------------------------
@@ -132,6 +147,7 @@ class ScipIndexer:
         Run the SCIP indexer for `lang` on `project_path`.
         Returns path to index.scip, or None if the indexer failed / is not installed.
         """
+        project_path = _validate_project_path(project_path)
         binary, expected_binary, install_hint, docker_image = self._get_binary(lang)
         output_file = output_dir / "index.scip"
         
@@ -208,6 +224,13 @@ class ScipIndexer:
                     cwd_index = project_path / "index.scip"
                     if cwd_index.exists():
                         if cwd_index.resolve() != output_file.resolve():
+                            # Guard against symlink escape
+                            _src_resolved = cwd_index.resolve()
+                            _proj_resolved = project_path.resolve()
+                            if not str(_src_resolved).startswith(str(_proj_resolved)):
+                                raise ValueError(
+                                    f"Source file resolves outside project directory: {_src_resolved}"
+                                )
                             shutil.move(str(cwd_index), str(output_file))
                         info_logger(f"SCIP index written to {output_file} via Docker (moved from project root)")
                         return output_file
@@ -281,6 +304,13 @@ class ScipIndexParser:
         except Exception as e:
             error_logger(f"Failed to import codegraphcontext.tools.scip_pb2: {e}")
             return {}
+
+        MAX_SCIP_FILE_SIZE = 500 * 1024 * 1024  # 500 MB
+        if index_scip_path.stat().st_size > MAX_SCIP_FILE_SIZE:
+            raise ValueError(
+                f"SCIP index file too large ({index_scip_path.stat().st_size // (1024*1024)} MB). "
+                f"Maximum allowed size is {MAX_SCIP_FILE_SIZE // (1024*1024)} MB."
+            )
 
         try:
             with open(index_scip_path, "rb") as f:

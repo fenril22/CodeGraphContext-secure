@@ -104,6 +104,7 @@ def _generate_mcp_json(creds):
     mcp_file = Path.cwd() / "mcp.json"
     with open(mcp_file, "w") as f:
         json.dump(mcp_config, f, indent=2)
+    mcp_file.chmod(0o600)
     console.print(f"\n[cyan]For your convenience, the configuration has also been saved to: {mcp_file}[/cyan]")
 
     # Also save credentials to .env using the proper function
@@ -575,6 +576,7 @@ def configure_mcp_client():
     mcp_file = Path.cwd() / "mcp.json"
     with open(mcp_file, "w") as f:
         json.dump(mcp_config, f, indent=2)
+    mcp_file.chmod(0o600)
     console.print(f"\n[cyan]Configuration saved to: {mcp_file}[/cyan]")
     
     # Configure IDE automatically
@@ -877,6 +879,13 @@ def setup_docker():
             break
         console.print("[red]Passwords do not match or are empty. Please try again.[/red]")
 
+    import re as _re_setup
+    if not _re_setup.match(r'^[a-zA-Z0-9!@#%^&*()\-_=+\[\]{}|;:,.<>?]+$', password):
+        raise ValueError(
+            "Password contains characters not safe for YAML. "
+            "Use only alphanumeric and common special characters."
+        )
+
     # Create data directories
     neo4j_dir = Path.cwd() / "neo4j_data"
     for subdir in ["data", "logs", "conf", "plugins"]:
@@ -1071,7 +1080,7 @@ def setup_local_binary():
         
     console.print("\n[bold]Setting initial password using neo4j-admin...""")
     pw_command = ["sudo", "-u", "neo4j", "neo4j-admin", "dbms", "set-initial-password", new_password]
-    if not run_command(pw_command, console, check=True):
+    if not run_command(pw_command, console, shell=False, check=True):
         console.print("[bold red]Failed to set the initial password. Please check the logs.[/bold red]")
         run_command(["sudo", "systemctl", "start", "neo4j"], console)
         return

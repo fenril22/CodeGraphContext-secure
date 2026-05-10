@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import uuid
 import urllib.parse
 from collections import Counter
@@ -378,20 +379,26 @@ def delete_helper(repo_path: str, context: Optional[str] = None):
 
 def cypher_helper(query: str, context: Optional[str] = None):
     """Executes a read-only Cypher query."""
+    MAX_QUERY_LEN = 10_000
+    if len(query) > MAX_QUERY_LEN:
+        console.print(f"[bold red]Error: Query exceeds maximum length ({MAX_QUERY_LEN} chars).[/bold red]")
+        return
+
+    forbidden_keywords = [
+        'CREATE', 'MERGE', 'DELETE', 'DETACH DELETE', 'SET', 'REMOVE',
+        'DROP', 'CALL apoc', 'LOAD CSV', 'FOREACH',
+    ]
+    subquery_pattern = r'CALL\s*\{'
+    pattern = r'\b(' + '|'.join(re.escape(kw) for kw in forbidden_keywords) + r')\b'
+    if re.search(pattern, query, re.IGNORECASE) or re.search(subquery_pattern, query, re.IGNORECASE):
+        console.print("[bold red]Error: This command only supports read-only queries.[/bold red]")
+        return
+
     services = _initialize_services(context)
     if not all(services[:3]):
         return
 
     db_manager, _, _, ctx = services
-    
-    # Replicating safety checks from MCPServer (using word boundaries to avoid false positives like 'createEmail')
-    import re
-    forbidden_keywords = ['CREATE', 'MERGE', 'DELETE', 'SET', 'REMOVE', 'DROP', 'CALL apoc']
-    pattern = r'\b(' + '|'.join(forbidden_keywords) + r')\b'
-    if re.search(pattern, query, re.IGNORECASE):
-        console.print("[bold red]Error: This command only supports read-only queries.[/bold red]")
-        db_manager.close_driver()
-        return
 
     try:
         with db_manager.get_driver().session() as session:
@@ -407,21 +414,27 @@ def cypher_helper(query: str, context: Optional[str] = None):
 def cypher_helper_visual(query: str, context: Optional[str] = None):
     """Executes a read-only Cypher query and visualizes the results."""
     from .visualizer import visualize_cypher_results
-    
+
+    MAX_QUERY_LEN = 10_000
+    if len(query) > MAX_QUERY_LEN:
+        console.print(f"[bold red]Error: Query exceeds maximum length ({MAX_QUERY_LEN} chars).[/bold red]")
+        return
+
+    forbidden_keywords = [
+        'CREATE', 'MERGE', 'DELETE', 'DETACH DELETE', 'SET', 'REMOVE',
+        'DROP', 'CALL apoc', 'LOAD CSV', 'FOREACH',
+    ]
+    subquery_pattern = r'CALL\s*\{'
+    pattern = r'\b(' + '|'.join(re.escape(kw) for kw in forbidden_keywords) + r')\b'
+    if re.search(pattern, query, re.IGNORECASE) or re.search(subquery_pattern, query, re.IGNORECASE):
+        console.print("[bold red]Error: This command only supports read-only queries.[/bold red]")
+        return
+
     services = _initialize_services(context)
     if not all(services[:3]):
         return
 
     db_manager, _, _, ctx = services
-    
-    # Replicating safety checks from MCPServer (using word boundaries to avoid false positives like 'createEmail')
-    import re
-    forbidden_keywords = ['CREATE', 'MERGE', 'DELETE', 'SET', 'REMOVE', 'DROP', 'CALL apoc']
-    pattern = r'\b(' + '|'.join(forbidden_keywords) + r')\b'
-    if re.search(pattern, query, re.IGNORECASE):
-        console.print("[bold red]Error: This command only supports read-only queries.[/bold red]")
-        db_manager.close_driver()
-        return
 
     try:
         with db_manager.get_driver().session() as session:

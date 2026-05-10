@@ -49,7 +49,7 @@ RUN mkdir -p /root/.codegraphcontext
 # Set environment variables
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
-ENV CGC_HOME=/root/.codegraphcontext
+ENV CGC_HOME=/home/cgc/.codegraphcontext
 
 # Remote FalkorDB connection (set at runtime via docker run -e or docker-compose)
 # ENV DEFAULT_DATABASE=falkordb-remote
@@ -59,6 +59,13 @@ ENV CGC_HOME=/root/.codegraphcontext
 # ENV FALKORDB_USERNAME=
 # ENV FALKORDB_SSL=false
 # ENV FALKORDB_GRAPH_NAME=codegraph
+
+# Run as non-root user for security
+RUN useradd -m -u 1001 -s /bin/bash cgc \
+    && mkdir -p /home/cgc/.codegraphcontext \
+    && chown -R cgc:cgc /home/cgc/.codegraphcontext
+
+USER cgc
 
 # Expose port for potential web interface (future use)
 EXPOSE 8080

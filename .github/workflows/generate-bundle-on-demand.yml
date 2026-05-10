@@ -25,10 +25,10 @@ jobs:
     
     steps:
       - name: Checkout CodeGraphContext
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
       
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: '3.12'
       
@@ -42,26 +42,25 @@ jobs:
       
       - name: Parse repository URL
         id: parse-url
+        env:
+          REPO_URL: ${{ github.event.inputs.repo_url }}
         run: |
-          REPO_URL="${{ github.event.inputs.repo_url }}"
-          
-          # Extract owner and repo name from URL
-          if [[ "$REPO_URL" =~ github\.com/([^/]+)/([^/]+) ]]; then
-            OWNER="${BASH_REMATCH[1]}"
-            REPO="${BASH_REMATCH[2]}"
-            # Remove .git suffix if present
-            REPO="${REPO%.git}"
-          else
-            echo "Error: Invalid GitHub URL format"
+          if [[ ! "$REPO_URL" =~ ^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(\.git)?$ ]]; then
+            echo "Error: repo_url must be https://github.com/owner/repo"
             exit 1
           fi
-          
+          OWNER="${BASH_REMATCH[1]}"
+          REPO="${BASH_REMATCH[2]}"
+          REPO="${REPO%.git}"
+          if [[ ! "$OWNER" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || [[ ! "$REPO" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+            echo "Error: Invalid owner or repo name"
+            exit 1
+          fi
           echo "owner=$OWNER" >> $GITHUB_OUTPUT
           echo "repo=$REPO" >> $GITHUB_OUTPUT
-          echo "Parsed: $OWNER/$REPO"
       
       - name: Checkout target repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:
           repository: ${{ steps.parse-url.outputs.owner }}/${{ steps.parse-url.outputs.repo }}
           path: ${{ steps.parse-url.outputs.repo }}
@@ -69,8 +68,11 @@ jobs:
       
       - name: Get repository metadata
         id: repo-meta
+        env:
+          REPO_NAME: ${{ steps.parse-url.outputs.repo }}
+          OWNER_NAME: ${{ steps.parse-url.outputs.owner }}
         run: |
-          cd ${{ steps.parse-url.outputs.repo }}
+          cd "$REPO_NAME"
           
           # Get commit SHA
           COMMIT_SHA=$(git rev-parse HEAD)
@@ -100,32 +102,38 @@ jobs:
 
       - name: Index repository
         id: index
+        env:
+          REPO_NAME: ${{ steps.parse-url.outputs.repo }}
+          OWNER_NAME: ${{ steps.parse-url.outputs.owner }}
         run: |
-          cd ${{ steps.parse-url.outputs.repo }}
-          echo "🔍 Indexing ${{ steps.parse-url.outputs.owner }}/${{ steps.parse-url.outputs.repo }}..."
-          
+          cd "$REPO_NAME"
+          echo "Indexing $OWNER_NAME/$REPO_NAME..."
+
           # Run indexing with timeout (30 minutes max)
           timeout 30m cgc index . || {
             echo "Error: Indexing timed out or failed"
             exit 1
           }
-          
-          echo "✅ Indexing complete"
+
+          echo "Indexing complete"
       
       - name: Export to .cgc bundle
         id: export
+        env:
+          REPO_NAME: ${{ steps.parse-url.outputs.repo }}
+          OWNER_NAME: ${{ steps.parse-url.outputs.owner }}
         run: |
-          BUNDLE_NAME="${{ steps.parse-url.outputs.repo }}-${{ steps.repo-meta.outputs.tag }}-${{ steps.repo-meta.outputs.commit_short }}.cgc"
-          echo "📦 Creating bundle: $BUNDLE_NAME"
-          
-          cgc bundle export "$BUNDLE_NAME" --repo "$(pwd)/${{ steps.parse-url.outputs.repo }}"
-          
+          BUNDLE_NAME="${REPO_NAME}-${{ steps.repo-meta.outputs.tag }}-${{ steps.repo-meta.outputs.commit_short }}.cgc"
+          echo "Creating bundle: $BUNDLE_NAME"
+
+          cgc bundle export "$BUNDLE_NAME" --repo "$(pwd)/$REPO_NAME"
+
           # Get bundle size
           BUNDLE_SIZE=$(du -h "$BUNDLE_NAME" | cut -f1)
           echo "bundle_name=$BUNDLE_NAME" >> $GITHUB_OUTPUT
           echo "bundle_size=$BUNDLE_SIZE" >> $GITHUB_OUTPUT
-          
-          echo "✅ Bundle created: $BUNDLE_SIZE"
+
+          echo "Bundle created: $BUNDLE_SIZE"
       
       - name: Generate bundle metadata
         run: |
@@ -147,7 +155,7 @@ jobs:
           cat bundle-metadata.json
       
       - name: Upload bundle as artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08  # v4.6.0
         with:
           name: ${{ steps.parse-url.outputs.repo }}-bundle
           path: |
@@ -156,7 +164,7 @@ jobs:
           retention-days: 30
       
       - name: Create or update on-demand release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@da87d0d2bd53cd85b3e1f2a4ac7d7e0cfbfcf2cc  # v1.14.0
         with:
           tag_name: on-demand-bundles
           name: On-Demand Generated Bundles
@@ -195,30 +203,33 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       
       - name: Update manifest
+        env:
+          REPO_NAME: ${{ steps.parse-url.outputs.repo }}
+          OWNER_NAME: ${{ steps.parse-url.outputs.owner }}
         run: |
-          echo "📝 Updating bundle manifest..."
-          
+          echo "Updating bundle manifest..."
+
           # Download existing manifest if it exists
           wget https://github.com/${{ github.repository }}/releases/download/on-demand-bundles/manifest.json -O manifest.json 2>/dev/null || echo '{"bundles":[]}' > manifest.json
-          
+
           # Add new bundle to manifest
-          cat manifest.json | jq --argjson new '{
-            "repo": "${{ steps.parse-url.outputs.owner }}/${{ steps.parse-url.outputs.repo }}",
-            "bundle_name": "${{ steps.export.outputs.bundle_name }}",
-            "commit": "${{ steps.repo-meta.outputs.commit_short }}",
-            "tag": "${{ steps.repo-meta.outputs.tag }}",
-            "generated_at": "'$(date -u +"%Y-%m-%dT%H:%M:%SZ")'",
-            "download_url": "https://github.com/${{ github.repository }}/releases/download/on-demand-bundles/${{ steps.export.outputs.bundle_name }}",
-            "size": "${{ steps.export.outputs.bundle_size }}",
-            "status": "ready"
-          }' '.bundles += [$new]' > manifest-updated.json
-          
+          cat manifest.json | jq --argjson new "{
+            \"repo\": \"$OWNER_NAME/$REPO_NAME\",
+            \"bundle_name\": \"${{ steps.export.outputs.bundle_name }}\",
+            \"commit\": \"${{ steps.repo-meta.outputs.commit_short }}\",
+            \"tag\": \"${{ steps.repo-meta.outputs.tag }}\",
+            \"generated_at\": \"$(date -u +"%Y-%m-%dT%H:%M:%SZ")\",
+            \"download_url\": \"https://github.com/${{ github.repository }}/releases/download/on-demand-bundles/${{ steps.export.outputs.bundle_name }}\",
+            \"size\": \"${{ steps.export.outputs.bundle_size }}\",
+            \"status\": \"ready\"
+          }" '.bundles += [$new]' > manifest-updated.json
+
           mv manifest-updated.json manifest.json
-          
-          echo "✅ Manifest updated"
+
+          echo "Manifest updated"
       
       - name: Upload updated manifest
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@da87d0d2bd53cd85b3e1f2a4ac7d7e0cfbfcf2cc  # v1.14.0
         with:
           tag_name: on-demand-bundles
           files: manifest.json
@@ -226,10 +237,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       
       - name: Summary
+        env:
+          REPO_NAME: ${{ steps.parse-url.outputs.repo }}
+          OWNER_NAME: ${{ steps.parse-url.outputs.owner }}
         run: |
-          echo "## 🎉 Bundle Generation Complete!" >> $GITHUB_STEP_SUMMARY
+          echo "## Bundle Generation Complete!" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Repository**: ${{ steps.parse-url.outputs.owner }}/${{ steps.parse-url.outputs.repo }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Repository**: $OWNER_NAME/$REPO_NAME" >> $GITHUB_STEP_SUMMARY
           echo "**Bundle**: ${{ steps.export.outputs.bundle_name }}" >> $GITHUB_STEP_SUMMARY
           echo "**Size**: ${{ steps.export.outputs.bundle_size }}" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY

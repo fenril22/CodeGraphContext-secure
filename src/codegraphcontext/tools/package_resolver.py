@@ -7,11 +7,38 @@ from typing import Optional
 
 from ..utils.debug_log import debug_log
 
+import re as _re
+import glob as _glob_mod
+
+_SAFE_PACKAGE_RE = _re.compile(
+    r'^(?!-)[a-zA-Z0-9@][a-zA-Z0-9._\-/@:+]*$'
+)
+_MAX_PACKAGE_NAME_LEN = 300
+
+def _validate_package_name(name: str) -> str:
+    """Raise ValueError if name looks like a path traversal or argument injection attempt."""
+    if not name or len(name) > _MAX_PACKAGE_NAME_LEN:
+        raise ValueError(f"Invalid package name length: {len(name) if name else 0}")
+    if ".." in name:
+        raise ValueError(f"Package name contains path traversal sequence: {name!r}")
+    if not _SAFE_PACKAGE_RE.match(name):
+        raise ValueError(f"Package name contains disallowed characters: {name!r}")
+    return name
+
+def _safe_join(base: Path, untrusted: str) -> Path:
+    """Join base with untrusted suffix and verify the result stays inside base."""
+    resolved_base = base.resolve()
+    candidate = (resolved_base / untrusted).resolve()
+    if not str(candidate).startswith(str(resolved_base) + "/") and candidate != resolved_base:
+        raise ValueError(f"Path traversal detected: {untrusted!r} escapes {base}")
+    return candidate
+
 def _get_python_package_path(package_name: str) -> Optional[str]:
     """
     Finds the local installation path of a Python package.
     Uses importlib.util.find_spec() to locate the module without executing its code.
     """
+    _validate_package_name(package_name)
     try:
         debug_log(f"Getting local path for Python package: {package_name}")
         spec = importlib.util.find_spec(package_name)
@@ -40,9 +67,10 @@ def _get_npm_package_path(package_name: str) -> Optional[str]:
     """
     Finds the local installation path of a Node.js package using `npm root`.
     """
+    _validate_package_name(package_name)
     try:
         debug_log(f"Getting local path for npm package: {package_name}")
-        local_path = Path(f"./node_modules/{package_name}")
+        local_path = _safe_join(Path("./node_modules"), package_name)
         if local_path.exists():
             return str(local_path.resolve())
 
@@ -62,11 +90,12 @@ def _get_typescript_package_path(package_name: str) -> Optional[str]:
     Finds the local installation path of a TypeScript package.
     TypeScript packages are typically npm packages, so this uses the same logic as npm.
     """
+    _validate_package_name(package_name)
     try:
         debug_log(f"Getting local path for TypeScript package: {package_name}")
-        
+
         # Check local node_modules first
-        local_path = Path(f"./node_modules/{package_name}")
+        local_path = _safe_join(Path("./node_modules"), package_name)
         if local_path.exists():
             return str(local_path.resolve())
 
@@ -90,11 +119,12 @@ def _get_java_package_path(package_name: str) -> Optional[str]:
     """
     Finds the local installation path of a Java package (JAR).
     Searches in Maven and Gradle cache directories.
-    
+
     Args:
         package_name: Package name in format "groupId:artifactId" (e.g., "com.google.code.gson:gson")
                      or just "artifactId" for simple search.
     """
+    _validate_package_name(package_name)
     try:
         debug_log(f"Getting local path for Java package: {package_name}")
         
@@ -149,7 +179,7 @@ def _get_java_package_path(package_name: str) -> Optional[str]:
         # If group_path wasn't provided or not found, search in the cache directories
         if not group_path or search_paths:
             for base_path in search_paths:
-                for jar_file in base_path.rglob(f"*{artifact_id}*.jar"):
+                for jar_file in base_path.rglob(f"*{_glob_mod.escape(artifact_id)}*.jar"):
                     return str(jar_file.parent.resolve())
         
         # Check local lib directories
@@ -165,7 +195,7 @@ def _get_java_package_path(package_name: str) -> Optional[str]:
                 continue
             
             # Look for JAR files matching the artifact name
-            for jar_file in lib_path.glob(f"*{artifact_id}*.jar"):
+            for jar_file in lib_path.glob(f"*{_glob_mod.escape(artifact_id)}*.jar"):
                 return str(jar_file.resolve())
         
         return None
@@ -175,6 +205,7 @@ def _get_c_package_path(package_name: str) -> Optional[str]:
     """
     Finds the local installation path of a C package.
     """
+    _validate_package_name(package_name)
     try:
         debug_log(f"Getting local path for C package: {package_name}")
         
@@ -234,6 +265,7 @@ def _get_ruby_package_path(package_name: str) -> Optional[str]:
     """
     Finds the local installation path of a Ruby gem.
     """
+    _validate_package_name(package_name)
     try:
         debug_log(f"Getting local path for Ruby gem: {package_name}")
         result = subprocess.run(
@@ -272,6 +304,7 @@ def _get_go_package_path(package_name: str) -> Optional[str]:
       4) GOROOT check:  for standard library packages
       5) GOPATH check:  for packages in GOPATH
     """
+    _validate_package_name(package_name)
 
     def _first_existing_dir(output: str) -> Optional[str]:
         for line in (l.strip().strip("'\"") for l in output.splitlines() if l.strip()):
@@ -285,7 +318,7 @@ def _get_go_package_path(package_name: str) -> Optional[str]:
         
         # 1. Package directory (works for stdlib, GOPATH, or subpackages)
         cp = subprocess.run(
-            ["go", "list", "-f", "{{.Dir}}", package_name],
+            ["go", "list", "-f", "{{.Dir}}", "--", package_name],
             capture_output=True, text=True, timeout=15
         )
         if cp.returncode == 0:
@@ -295,7 +328,7 @@ def _get_go_package_path(package_name: str) -> Optional[str]:
 
         # 2. Module root directory (where go.mod lives)
         cp2 = subprocess.run(
-            ["go", "list", "-m", "-f", "{{.Dir}}", package_name],
+            ["go", "list", "-m", "-f", "{{.Dir}}", "--", package_name],
             capture_output=True, text=True, timeout=15
         )
         if cp2.returncode == 0:
@@ -306,7 +339,7 @@ def _get_go_package_path(package_name: str) -> Optional[str]:
 
         # 3. Retry forcing module mode
         cp3 = subprocess.run(
-            ["go", "list", "-mod=mod", "-f", "{{.Dir}}", package_name],
+            ["go", "list", "-mod=mod", "-f", "{{.Dir}}", "--", package_name],
             capture_output=True, text=True, timeout=15
         )
         if cp3.returncode == 0:
@@ -323,7 +356,7 @@ def _get_go_package_path(package_name: str) -> Optional[str]:
             if cp4.returncode == 0:
                 goroot = cp4.stdout.strip()
                 if goroot:
-                    std_lib_path = Path(goroot) / "src" / package_name
+                    std_lib_path = _safe_join(Path(goroot) / "src", package_name)
                     if std_lib_path.exists() and std_lib_path.is_dir():
                         return str(std_lib_path.resolve())
         except Exception as e:
@@ -338,7 +371,7 @@ def _get_go_package_path(package_name: str) -> Optional[str]:
             if cp5.returncode == 0:
                 gopath = cp5.stdout.strip()
                 if gopath:
-                    gopath_lib_path = Path(gopath) / "src" / package_name
+                    gopath_lib_path = _safe_join(Path(gopath) / "src", package_name)
                     if gopath_lib_path.exists() and gopath_lib_path.is_dir():
                         debug_log(f"Found Go package in GOPATH {package_name} at {gopath_lib_path}")
                         return str(gopath_lib_path.resolve())
@@ -356,6 +389,7 @@ def _get_go_package_path(package_name: str) -> Optional[str]:
         return None
 
 def _get_php_package_path(package_name: str) -> Optional[str]:
+    _validate_package_name(package_name)
     try:
         debug_log(f"Getting local path for PHP package: {package_name}")
         
@@ -392,6 +426,7 @@ def _get_dart_package_path(package_name: str) -> Optional[str]:
     Finds the local installation path of a Dart package.
     Uses 'dart pub cache list' or looks in PUB_CACHE.
     """
+    _validate_package_name(package_name)
     try:
         import os
         debug_log(f"Getting local path for Dart package: {package_name}")
@@ -418,28 +453,33 @@ def get_local_package_path(package_name: str, language: str) -> Optional[str]:
     """
     Dispatches to the correct package path finder based on the language.
     """
-    finders = {
-        "python": _get_python_package_path,
-        "javascript": _get_npm_package_path,
-        "typescript": _get_typescript_package_path,
-        "java": _get_java_package_path,
-        "c": _get_c_package_path,
-        "go": _get_go_package_path,  
-        "ruby": _get_ruby_package_path,
-        "php": _get_php_package_path,
-        "cpp": _get_cpp_package_path,
-        "dart": _get_dart_package_path,
-    }
-    finder = finders.get(language)
-    if finder:
-        return finder(package_name)
-    return None
+    try:
+        finders = {
+            "python": _get_python_package_path,
+            "javascript": _get_npm_package_path,
+            "typescript": _get_typescript_package_path,
+            "java": _get_java_package_path,
+            "c": _get_c_package_path,
+            "go": _get_go_package_path,
+            "ruby": _get_ruby_package_path,
+            "php": _get_php_package_path,
+            "cpp": _get_cpp_package_path,
+            "dart": _get_dart_package_path,
+        }
+        finder = finders.get(language)
+        if finder:
+            return finder(package_name)
+        return None
+    except ValueError as e:
+        debug_log(f"Package name rejected by security validation: {e}")
+        return None
 
 def _get_cpp_package_path(package_name: str) -> Optional[str]:
     """
     C++ package ka local path find karta hai.
     Pehle pkg-config try karta hai, fir common system paths check karta hai.
     """
+    _validate_package_name(package_name)
     import subprocess
     import os
 
